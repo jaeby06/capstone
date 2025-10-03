@@ -1,181 +1,254 @@
-import { useRouter } from 'expo-router';
-import { useState } from 'react';
-import { Alert, Keyboard, KeyboardAvoidingView, Platform, ScrollView, StyleSheet, TouchableOpacity, TouchableWithoutFeedback, View } from 'react-native';
-import { Button, Text, TextInput } from 'react-native-paper';
-import Toast from 'react-native-toast-message';
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import {
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  TouchableWithoutFeedback,
+  View
+} from "react-native";
+import { Button, Text, TextInput } from "react-native-paper";
+import Toast from "react-native-toast-message";
+import { supabase } from "../utils/supabaseclient";
 
 const Register = () => {
   const router = useRouter();
-  const [name, setName] = useState('');
-  const [username, setUsername] = useState('');
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [emailError, setEmailError] = useState('');
-  const [passwordError, setPasswordError] = useState('');
-  const [confirmPasswordError, setConfirmPasswordError] = useState('');
-  const [error, setError] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");  // Confirm Password state
+  const [username, setUsername] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [loading, setLoading] = useState(false);
 
-  const validateEmail = (email: string) => {
-    const emailRegex = /^[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}$/i;
-    return emailRegex.test(email);
-  };
-
-  const handleEmailChange = (value: string) => {
-    setEmail(value);
-    setEmailError(validateEmail(value) ? '' : 'Please enter a valid email');
-  };
-
-  const handlePasswordChange = (value: string) => {
-    setPassword(value);
-    setPasswordError(value.length < 6 ? 'Password must be at least 6 characters' : '');
-  };
-
-  const handleConfirmPasswordChange = (value: string) => {
-    setConfirmPassword(value);
-    if (value.length < 6) {
-      setConfirmPasswordError('Password must be at least 6 characters');
-    } else if (value !== password) {
-      setConfirmPasswordError('Passwords do not match');
-    } else {
-      setConfirmPasswordError('');
-    }
-  };
-
-  const validateFields = () => {
-    if (!name || !username || !phoneNumber || !email || !password || !confirmPassword) {
-      setError('All fields are required');
-      return false;
-    }
-    if (emailError || passwordError || confirmPasswordError) {
-      setError('Please fix the errors before submitting');
-      return false;
-    }
-    return true;
-  };
-
-  const handleSignUp = () => {
-    if (!validateFields()) return;
-    setLoading(true);
-
-    // Simulate server delay
-    setTimeout(() => {
-      setLoading(false);
-
-      // Fake username check (for demo only)
-      if (username.toLowerCase() === "taken") {
-        Alert.alert("Registration Failed", "Username already taken.");
+    const handleRegister = async () => {
+      if (!email || !password || !username || !fullName || !confirmPassword) {
+        Toast.show({
+          type: "error",
+          text1: "Missing Fields",
+          text2: "Please fill in all required fields.",
+        });
         return;
       }
 
-      Toast.show({
-        type: 'success',
-        text1: 'Registration successful!',
-      });
+      if (password !== confirmPassword) {
+        Toast.show({
+          type: "error",
+          text1: "Password Mismatch",
+          text2: "The passwords do not match.",
+        });
+        return;
+      }
 
-      // Navigate to baby registration page
-      router.replace('/baby');
-    }, 1500);
-  };
+      setLoading(true);
 
-    const keyboardOffset = Platform.select({ ios: 0, android: 0 });
+      try {
+        // Step 1: Create user in Supabase Auth
+        const { data: { user }, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: {
+            data: {
+              username,
+              full_name: fullName,
+              phone_number: phoneNumber,
+            },
+          },
+        });
+
+        if (error) {
+          Toast.show({
+            type: "error",
+            text1: "Registration Failed",
+            text2: error.message,
+          });
+          setLoading(false);
+          return;
+        }
+
+        if (!user) {
+          Toast.show({
+            type: "error",
+            text1: "Unexpected Error",
+            text2: "User was not created.",
+          });
+          setLoading(false);
+          return;
+        }
+
+        // Step 2: Wait a moment and try to insert user profile
+        await new Promise(resolve => setTimeout(resolve, 1000));
+
+        // Try to insert with service role or retry logic
+        const { error: insertError } = await supabase
+          .from("users")
+          .insert([
+            {
+              user_id: user.id,
+              email,
+              username,
+              phone_number: phoneNumber,
+              full_name: fullName,
+            },
+          ]);
+
+        if (insertError) {
+          // If insert fails, try with a different approach
+          console.error("Insert error:", insertError);
+          
+          // Sign the user out and back in to ensure session is established
+          await supabase.auth.signOut();
+          const { error: signInError } = await supabase.auth.signInWithPassword({
+            email,
+            password,
+          });
+
+          if (!signInError) {
+            // Try insert again after sign in
+            const { error: retryInsertError } = await supabase
+              .from("users")
+              .insert([
+                {
+                  user_id: user.id,
+                  email,
+                  username,
+                  phone_number: phoneNumber,
+                  full_name: fullName,
+                },
+              ]);
+
+            if (retryInsertError) {
+              Toast.show({
+                type: "error",
+                text1: "Profile Creation Failed",
+                text2: "Please contact support.",
+              });
+              setLoading(false);
+              return;
+            }
+          }
+        }
+
+        Toast.show({
+          type: "success",
+          text1: "Registration Successful 🎉",
+          text2: "You can now use the app.",
+        });
+
+        router.replace("/baby");
+      } catch (error) {
+        console.error("Registration error:", error);
+        Toast.show({
+          type: "error",
+          text1: "Error",
+          text2: "Something went wrong. Please try again later.",
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+  const keyboardOffset = Platform.select({ ios: 0, android: 0 });
 
   return (
     <View style={styles.container}>
       <KeyboardAvoidingView
-              behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-              keyboardVerticalOffset={keyboardOffset}
-              style={{ flex: 1, width: '100%' }}
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        keyboardVerticalOffset={keyboardOffset}
+        style={{ flex: 1, width: "100%" }}
+      >
+        <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
+          <ScrollView
+            contentContainerStyle={styles.scrollContainer}
+            keyboardShouldPersistTaps="handled"
+          >
+            <View style={styles.header}>
+              <Text style={styles.logoText}>SensiCrib</Text>
+              <Text style={styles.tagline}>Smart Care Starts Here.</Text>
+              <Text variant="headlineMedium" style={styles.registerText}>
+                Create Your Account
+              </Text>
+            </View>
+
+            <TextInput
+              label="Full Name"
+              mode="outlined"
+              style={styles.input}
+              theme={{ roundness: 30 }}
+              value={fullName}
+              onChangeText={setFullName}
+            />
+
+            <TextInput
+              label="Username"
+              mode="outlined"
+              style={styles.input}
+              theme={{ roundness: 30 }}
+              value={username}
+              onChangeText={setUsername}
+            />
+
+            <TextInput
+              label="Phone Number"
+              mode="outlined"
+              style={styles.input}
+              theme={{ roundness: 30 }}
+              value={phoneNumber}
+              onChangeText={setPhoneNumber}
+            />
+
+            <TextInput
+              label="Email"
+              mode="outlined"
+              style={styles.input}
+              theme={{ roundness: 30 }}
+              value={email}
+              onChangeText={setEmail}
+              keyboardType="email-address"
+              autoCapitalize="none"
+            />
+
+            <TextInput
+              label="Password"
+              mode="outlined"
+              style={styles.input}
+              theme={{ roundness: 30 }}
+              value={password}
+              onChangeText={setPassword}
+              secureTextEntry
+            />
+
+            <TextInput
+              label="Confirm Password"
+              mode="outlined"
+              style={styles.input}
+              theme={{ roundness: 30 }}
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              secureTextEntry
+            />
+
+            <Button
+              mode="contained"
+              style={styles.button}
+              theme={{ roundness: 30 }}
+              onPress={handleRegister}
+              loading={loading}
+              disabled={loading}
             >
-              <TouchableWithoutFeedback onPress={Keyboard.dismiss}>
-                <ScrollView
-                  contentContainerStyle={styles.scrollContainer}
-                  keyboardShouldPersistTaps="handled"
-                >
-      <View style={styles.header} >
-        <Text style={styles.logoText}>
-          SensiCrib
-        </Text>
-        <Text style={styles.tagline}>
-          Smart Care Starts Here.
-        </Text>
-        <Text variant="headlineMedium" style={styles.registerText}>Create an account</Text>
-      </View>
-      {error ? <Text style={styles.errorText}>{error}</Text> : null}
+              Register
+            </Button>
 
-      <TextInput label="Full Name" mode="outlined" style={styles.input} theme={{ roundness: 30 }} value={name} onChangeText={setName} />
-      <TextInput label="Username" mode="outlined" style={styles.input} theme={{ roundness: 30 }} value={username} onChangeText={setUsername} />
-      <TextInput label="Phone number" mode="outlined" style={styles.input} theme={{ roundness: 30 }} value={phoneNumber} onChangeText={setPhoneNumber} />
-      <TextInput
-        label="Email"
-        mode="outlined"
-        style={styles.input}
-        theme={{ roundness: 30 }}
-        value={email}
-        onChangeText={handleEmailChange}
-        error={!!emailError}
-      />
-      {emailError ? <Text style={styles.errorText}>{emailError}</Text> : null}
-
-      <TextInput
-        label="Password"
-        mode="outlined"
-        secureTextEntry={!showPassword}
-        style={styles.input}
-        theme={{ roundness: 30 }}
-        value={password}
-        onChangeText={handlePasswordChange}
-        error={!!passwordError}
-        right={
-          <TextInput.Icon
-            icon={showPassword ? 'eye-off' : 'eye'}
-            onPress={() => setShowPassword(!showPassword)}
-          />
-        }
-      />
-      {passwordError ? <Text style={styles.errorText}>{passwordError}</Text> : null}
-
-      <TextInput
-        label="Confirm Password"
-        mode="outlined"
-        secureTextEntry={!showConfirmPassword}
-        style={styles.input}
-        theme={{ roundness: 30 }}
-        value={confirmPassword}
-        onChangeText={handleConfirmPasswordChange}
-        error={!!confirmPasswordError}
-        right={
-          <TextInput.Icon
-            icon={showConfirmPassword ? 'eye-off' : 'eye'}
-            onPress={() => setShowConfirmPassword(!showConfirmPassword)}
-          />
-        }
-      />
-      {confirmPasswordError ? <Text style={styles.errorText}>{confirmPasswordError}</Text> : null}
-
-      <Text style={styles.termsText}>
-        By clicking Sign Up, you agree to our{' '}
-        <Text style={styles.termsLink}>Terms</Text>,{' '}
-        <Text style={styles.termsLink}>Privacy Policy</Text>, and{' '}
-        <Text style={styles.termsLink}>Cookies Policy</Text>.
-      </Text>
-
-      <Button mode="contained" style={styles.button} labelStyle={{ color: '#000' }} onPress={handleSignUp} disabled={loading}>
-        {loading ? "Signing up..." : "Sign Up"}
-      </Button>
-
-      <View style={styles.footer}>
-        <Text style={styles.linkText1}>Already have an account? </Text>
-        <TouchableOpacity onPress={() => router.replace('/login')}>
-          <Text style={styles.linkText}>Login</Text>
-        </TouchableOpacity>
-      </View>
-      </ScrollView>
-      </TouchableWithoutFeedback>
+            <View style={styles.footer}>
+              <Text style={styles.linkText1}>Already have an account? </Text>
+              <Text style={styles.linkText} onPress={() => router.push("/login")}>
+                Login
+              </Text>
+            </View>
+            <Toast />
+          </ScrollView>
+        </TouchableWithoutFeedback>
       </KeyboardAvoidingView>
     </View>
   );
@@ -183,78 +256,67 @@ const Register = () => {
 
 const styles = StyleSheet.create({
   container: {
-    alignItems: 'center',
+    alignItems: "center",
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
     padding: 16,
-    backgroundColor: '#0b4f6c',
+    backgroundColor: "#0b4f6c",
   },
   scrollContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignItems: "center",
+    justifyContent: "center",
     flex: 1,
   },
   header: {
-    alignItems: 'center',
+    alignItems: "center",
   },
   registerText: {
-    fontWeight: 'bold',
-    color: '#fff',
-    fontSize: 25,
-
+    fontWeight: "bold",
+    color: "#fff",
   },
   input: {
-    marginBottom: 10,
-    width: 250,
-    alignSelf: 'center',
+    marginBottom: 16,
+    width: 280,
+    alignSelf: "center",
+    overflow: "hidden", // ensures radius is applied cleanly
   },
   button: {
-    marginBottom: 5,
-    width: 120,
-    alignSelf: 'center',
-    backgroundColor: '#fff'
+    marginBottom: 10,
+    width: 200,
+    alignSelf: "center",
+    borderRadius: 30, // 👈 pill button
+    paddingVertical: 6,
   },
-  footer: {
-    flexDirection: 'row',
-  },
-  linkText: {
-    color: '#fff',
-    textDecorationLine: 'underline',
-  },
-  errorText: {
-    color: 'red',
-    marginBottom: 8,
-  },
-  termsText: {
-    textAlign: 'center',
-    fontSize: 14,
-    color: '#fff',
-    marginVertical: 10,
-    marginTop: -5,
-  },
-  termsLink: {
-    color: '#fff',
-    fontWeight: 'bold',
-    textDecorationLine: 'underline',
+  h1: {
+    alignItems: "center",
+    flexDirection: "row",
   },
   logoText: {
     fontSize: 64,
-    fontWeight: 'bold',   // ensures bold rendering
-    color: '#fff',
-    textShadowColor: 'rgba(0, 0, 0, 0.25)',
+    fontWeight: "bold",
+    color: "#fff",
+    textShadowColor: "rgba(0, 0, 0, 0.25)",
     textShadowOffset: { width: 2, height: 2 },
     textShadowRadius: 4,
-    fontFamily: 'SpicyRice', // ✅ custom font
+    fontFamily: "SpicyRice",
   },
   tagline: {
     fontSize: 18,
-    color: '#fff',
+    color: "#fff",
     marginTop: -15,
-    fontStyle: 'italic',
+    fontStyle: "italic",
+  },
+  footer: {
+    flexDirection: "row",
+    marginTop: 20,
   },
   linkText1: {
-    color: '#fff',
-  }
+    color: "#fff",
+  },
+  linkText: {
+    color: "#fff",
+    textDecorationLine: "underline",
+  },
 });
 
 export default Register;

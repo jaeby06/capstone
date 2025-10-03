@@ -2,6 +2,7 @@ import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Button, Text, TextInput } from 'react-native-paper';
+import { supabase } from '../utils/supabaseclient'; // Import the Supabase client
 
 const Recovery = () => {
   const [email, setEmail] = useState('');
@@ -10,7 +11,7 @@ const Recovery = () => {
   const [isEmailVerified, setIsEmailVerified] = useState(false);
   const router = useRouter();
 
-  const handleCheckEmail = () => {
+  const handleCheckEmail = async () => {
     setMessage('');
     setError('');
     setIsEmailVerified(false);
@@ -20,12 +21,29 @@ const Recovery = () => {
       return;
     }
 
-    // Fake verification
-    setIsEmailVerified(true);
-    setMessage('Email verified. You can now reset your password.');
+    try {
+      // Step 1: Check if email exists in Supabase
+      const { data, error: emailError } = await supabase
+        .from('users')
+        .select('email')
+        .eq('email', email)
+        .single();  // Get one user if exists
+
+      if (emailError || !data) {
+        setError('Email not found.');
+        return;
+      }
+
+      // Step 2: If email exists, show verification message
+      setIsEmailVerified(true);
+      setMessage('Email verified. You can now reset your password.');
+
+    } catch (error) {
+      setError('Something went wrong. Please try again.');
+    }
   };
 
-  const handlePasswordReset = () => {
+  const handlePasswordReset = async () => {
     setMessage('');
     setError('');
 
@@ -34,23 +52,30 @@ const Recovery = () => {
       return;
     }
 
-    // Fake password reset action
-    setMessage('A password reset link has been sent to your email.');
+    try {
+      // Step 3: Send password reset email through Supabase Auth
+      const { error: resetError } = await supabase.auth.api.resetPasswordForEmail(email);
+
+      if (resetError) {
+        setError('Failed to send reset link. Please try again.');
+        return;
+      }
+
+      // Step 4: Success message
+      setMessage('A password reset link has been sent to your email.');
+    } catch (error) {
+      setError('Something went wrong. Please try again later.');
+    }
   };
 
   return (
     <View style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.logoText}>
-          SensiCrib
-        </Text>
-        <Text style={styles.tagline}>
-          Smart Care Starts Here.
-        </Text>
-        <Text variant="headlineMedium" style={styles.recoveryText}>
-          Reset Your Password
-        </Text>
+        <Text style={styles.logoText}>SensiCrib</Text>
+        <Text style={styles.tagline}>Smart Care Starts Here.</Text>
+        <Text variant="headlineMedium" style={styles.recoveryText}>Reset Your Password</Text>
       </View>
+
       <TextInput
         label="Email"
         mode="outlined"
@@ -60,6 +85,7 @@ const Recovery = () => {
         onChangeText={setEmail}
         editable={!isEmailVerified}
       />
+      
       {!isEmailVerified ? (
         <Button mode="contained" style={styles.button} labelStyle={{ color: '#000' }} onPress={handleCheckEmail}>
           Verify Email
@@ -69,8 +95,10 @@ const Recovery = () => {
           Send Password Reset Link
         </Button>
       )}
+
       {error ? <Text style={styles.errorText}>{error}</Text> : null}
       {message ? <Text style={styles.successText}>{message}</Text> : null}
+
       <View style={styles.footer}>
         <TouchableOpacity onPress={() => router.replace('/login')}>
           <Text style={styles.linkText}>Back to Login</Text>
@@ -136,14 +164,14 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginBottom: 8,
   },
-    logoText: {
+  logoText: {
     fontSize: 64,
-    fontWeight: 'bold',   // ensures bold rendering
+    fontWeight: 'bold',
     color: '#fff',
     textShadowColor: 'rgba(0, 0, 0, 0.25)',
     textShadowOffset: { width: 2, height: 2 },
     textShadowRadius: 4,
-    fontFamily: 'SpicyRice', // ✅ custom font
+    fontFamily: 'SpicyRice', // custom font
   },
   tagline: {
     fontSize: 18,
