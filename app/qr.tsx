@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, TouchableOpacity, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import Toast from "react-native-toast-message";
-import { supabase } from "../utils/supabaseclient";
+import { startDeviceStatusMonitoring, supabase } from "../utils/supabaseclient";
 
 export default function QRScannerScreen() {
   const router = useRouter();
@@ -152,12 +152,13 @@ export default function QRScannerScreen() {
         }
 
       console.log("Device paired successfully:", data);
+      startDeviceStatusMonitoring(data.id);  // Add this line
       Toast.show({ 
         type: "success", 
         text1: "Success 🎉", 
         text2: `Device ${data.device_name} is now paired!` 
       });
-      
+            
       // Navigate back after a short delay to show the success message
       setTimeout(() => {
         router.back();

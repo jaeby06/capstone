@@ -2,29 +2,37 @@ import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import { Image, StyleSheet, View } from "react-native";
 import { ActivityIndicator, Text } from "react-native-paper";
-import { supabase } from "../utils/supabaseclient";
+import { subscribeToDeviceStatus, supabase } from "../utils/supabaseclient";
 
 type DeviceStatus =
   | "active"
   | "inactive"
-  | "disconnected"
   | "error"
-  | "not-found"
-  | "pending";
+  | "disconnected"
+  | "offline"
+  | "pending"
+  | "not-found";
 
 const BabyInfo = () => {
-  const { babyName, gender, birthdate, deviceId } = useLocalSearchParams();
+  const { deviceId, babyId } = useLocalSearchParams();
   const router = useRouter();
 
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus>("pending");
   const [dots, setDots] = useState("");
   const [timeoutReached, setTimeoutReached] = useState(false);
   const [finalTimeoutReached, setFinalTimeoutReached] = useState(false);
+  const [temperature, setTemperature] = useState<number | null>(null);
   const [username, setUsername] = useState<string>("Parent");
   const [baby, setBaby] = useState<any>(null);
   const [user, setUser] = useState<any>(null);
 
-  // Animate dots
+  useEffect(() => {
+    if (!babyId || !deviceId) {
+      console.error("Missing babyId or deviceId, redirecting...");
+      router.replace("/connect");
+    }
+  }, [babyId, deviceId, router]);
+
   useEffect(() => {
     const interval = setInterval(() => {
       setDots((prev) => (prev.length < 3 ? prev + "." : ""));
@@ -32,27 +40,50 @@ const BabyInfo = () => {
     return () => clearInterval(interval);
   }, [deviceStatus]);
 
-  // Fetch user data & subscribe to device status
-  useEffect(() => {
-    let statusFetched = false;
+  const fetchTemperatureData = async () => {
+    const { data, error } = await supabase
+      .from("sensor_data")
+      .select("value, timestamp")
+      .eq("sensor_type_id", 1)
+      .eq("device_id", deviceId)
+      .order("timestamp", { ascending: false })
+      .limit(1)
+      .maybeSingle();
 
+    if (error || !data) {
+      console.error("Error fetching temperature data:", error);
+      setTemperature(null);
+      return;
+    }
+
+    console.log("✅ Temperature fetched:", data.value, "at", data.timestamp);
+    setTemperature(data.value);
+  };
+
+  const evaluateDeviceStatus = (temperature: number | null): DeviceStatus => {
+    const status = temperature === null ? "inactive" : "active";
+    console.log("🔍 Evaluating status:", temperature, "→", status);
+    return status;
+  };
+
+  useEffect(() => {
     const fetchUserData = async () => {
       const { data: { user }, error: userError } = await supabase.auth.getUser();
       if (userError || !user) {
+        console.error("❌ Auth error:", userError);
         router.replace("/login");
         return;
       }
 
-      // Try to fetch from `users` table
       const { data: profile, error: profileError } = await supabase
         .from("users")
         .select("username, full_name")
         .eq("user_id", user.id)
         .single();
 
-      if (profileError || !profile) {
-        console.error("Error fetching user details:", profileError);
-        return;
+      if (profileError) {
+        console.error("❌ Error fetching user details:", profileError);
+        // Continue even if profile fetch fails
       }
 
       setUser(user);
@@ -66,96 +97,94 @@ const BabyInfo = () => {
     const fetchBabyData = async () => {
       if (!user) return;
 
-      const { data: babyData, error: babyError } = await supabase
+      // Use babyId from params if available, otherwise fetch by user_id
+      let query = supabase
         .from("baby")
-        .select("name, gender, birth_date")
-        .eq("user_id", user.id)
-        .single();
+        .select("name, gender, birth_date");
 
-      console.log("Fetched baby data:", babyData, "Error:", babyError);
+      if (babyId) {
+        query = query.eq("baby_id", babyId);
+      } else {
+        query = query.eq("user_id", user.id);
+      }
 
-      if (babyError || !babyData) {
-        console.error("Error fetching baby details:", babyError);
+      const { data: babyData, error: babyError } = await query.single();
+
+      if (babyError) {
+        console.error("❌ Error fetching baby details:", babyError);
+        console.error("Error details:", {
+          message: babyError.message,
+          code: babyError.code,
+          details: babyError.details,
+          hint: babyError.hint
+        });
         return;
       }
 
-      setBaby(babyData);
-    };
-
-    fetchBabyData();
-  }, [user]);
-
-  useEffect(() => {
-    let statusFetched = false;
-
-    if (!deviceId) return;
-
-    // Fetch status only once
-    const fetchStatus = async () => {
-      if (statusFetched) return;
-      statusFetched = true;
-      const { data, error } = await supabase
-        .from("device")
-        .select("status")
-        .eq("device_id", deviceId)
-        .single();
-
-      if (error || !data) {
-        setDeviceStatus("not-found");
-      } else {
-        setDeviceStatus(data.status as DeviceStatus);
+      if (babyData) {
+        console.log("✅ Baby data fetched successfully:", babyData);
+        setBaby(babyData);
       }
     };
 
-    fetchStatus();
+    fetchBabyData();
+  }, [user, babyId]);
 
-    // Subscribe to realtime changes
-    const channel = supabase
-      .channel("device-status")
-      .on(
-        "postgres_changes",
-        { event: "UPDATE", schema: "public", table: "device", filter: `device_id=eq.${deviceId}` },
-        (payload) => {
-          setDeviceStatus(payload.new.status as DeviceStatus);
-        }
-      )
-      .subscribe();
+  useEffect(() => {
+    if (!deviceId) return;
 
-    // Timeouts
+    const subscription = subscribeToDeviceStatus(deviceId, () => {
+      fetchTemperatureData();
+    });
+
+    fetchTemperatureData();
+
+    const polling = setInterval(() => {
+      fetchTemperatureData();
+    }, 5000);
+
     const timer = setTimeout(() => {
+      console.log("⏳ Timeout reached");
       setTimeoutReached(true);
-    }, 5000); // 5 seconds
+    }, 10000);
 
     const finalTimeout = setTimeout(() => {
+      console.log("⏰ Final timeout reached");
       setFinalTimeoutReached(true);
     }, 30000);
 
     return () => {
-      supabase.removeChannel(channel);
+      subscription.unsubscribe();
+      clearInterval(polling);
       clearTimeout(timer);
       clearTimeout(finalTimeout);
     };
   }, [deviceId]);
 
-  // Log only when deviceStatus changes
   useEffect(() => {
-    console.log("Device status changed:", deviceStatus);
-  }, [deviceStatus]);
+    if (!timeoutReached || temperature === null) return;
 
-  // Navigation based on status/timeouts
+    const evaluatedStatus = evaluateDeviceStatus(temperature);
+    setDeviceStatus(evaluatedStatus);
+  }, [temperature, timeoutReached]);
+
   useEffect(() => {
-    console.log("timeoutReached:", timeoutReached, "deviceStatus:", deviceStatus);
-    if (timeoutReached) {
-      if (deviceStatus === "active") {
-        router.replace("/(tabs)");
-      } else {
-        router.replace("/connect");
-      }
+    if (!timeoutReached || deviceStatus === "pending") return;
+
+    console.log("🚀 Navigating based on status:", deviceStatus);
+    if (deviceStatus === "active") {
+      router.replace("/(tabs)");
+    } else {
+      router.replace("/connect");
     }
-    if (finalTimeoutReached) {
+  }, [deviceStatus, timeoutReached]);
+
+  useEffect(() => {
+    if (finalTimeoutReached && deviceStatus !== "active") {
+      console.log("🔒 Final fallback to login due to inactive status");
       router.replace("/login");
     }
-  }, [timeoutReached, finalTimeoutReached, deviceStatus, router]);
+  }, [finalTimeoutReached, deviceStatus, router]);
 
   const statusColors: Record<DeviceStatus, string> = {
     active: "#4CAF50",
@@ -164,6 +193,7 @@ const BabyInfo = () => {
     error: "#F44336",
     "not-found": "#B0BEC5",
     pending: "#FFC107",
+    offline: "#F44336",
   };
 
   const renderStatusText = () => {
@@ -178,6 +208,8 @@ const BabyInfo = () => {
         return `⚠️ Device not found${dots}`;
       case "inactive":
         return `⏸ Device inactive${dots}`;
+      case "offline":
+        return `🔴 Device offline${dots}`;
       default:
         return `⏳ Waiting for device${dots}`;
     }
@@ -203,16 +235,22 @@ const BabyInfo = () => {
         </View>
       )}
 
-      <View style={{ alignItems: "center", marginTop: 10 }}>
+      <View style={[styles.statusContainer, { backgroundColor: statusColors[deviceStatus] }]}>
         {deviceStatus === "pending" ? (
           <>
-            <ActivityIndicator size="small" color={statusColors.pending} />
-            <Text style={[styles.footer, { color: statusColors[deviceStatus] }]}>{renderStatusText()}</Text>
+            <ActivityIndicator size="small" color="#fff" />
+            <Text style={styles.statusText}>{renderStatusText()}</Text>
           </>
         ) : (
-          <Text style={[styles.footer, { color: statusColors[deviceStatus] }]}>{renderStatusText()}</Text>
+          <Text style={styles.statusText}>{renderStatusText()}</Text>
         )}
       </View>
+
+      {temperature !== null && (
+        <Text style={{ color: "#fff", marginTop: 12 }}>
+          🌡️ Temperature: {temperature}°C
+        </Text>
+      )}
     </View>
   );
 };
@@ -260,9 +298,19 @@ const styles = StyleSheet.create({
   value: {
     fontWeight: "normal",
   },
-  footer: {
-    fontSize: 14,
-    marginTop: 10,
+  statusContainer: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 12,
+    borderRadius: 8,
+    marginTop: 16,
+    opacity: 0.9,
+  },
+  statusText: {
+    color: "#fff",
+    fontSize: 16,
+    fontWeight: "500",
+    marginLeft: 8,
   },
 });
 

@@ -17,138 +17,87 @@ const Register = () => {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [confirmPassword, setConfirmPassword] = useState("");  // Confirm Password state
+  const [confirmPassword, setConfirmPassword] = useState("");
   const [username, setUsername] = useState("");
   const [fullName, setFullName] = useState("");
   const [phoneNumber, setPhoneNumber] = useState("");
   const [loading, setLoading] = useState(false);
 
-    const handleRegister = async () => {
-      if (!email || !password || !username || !fullName || !confirmPassword) {
-        Toast.show({
-          type: "error",
-          text1: "Missing Fields",
-          text2: "Please fill in all required fields.",
-        });
-        return;
-      }
+  const handleRegister = async () => {
+    if (!email || !password || !username || !fullName || !confirmPassword) {
+      Toast.show({
+        type: "error",
+        text1: "Missing Fields",
+        text2: "Please fill in all required fields.",
+      });
+      return;
+    }
 
-      if (password !== confirmPassword) {
-        Toast.show({
-          type: "error",
-          text1: "Password Mismatch",
-          text2: "The passwords do not match.",
-        });
-        return;
-      }
+    if (password !== confirmPassword) {
+      Toast.show({
+        type: "error",
+        text1: "Password Mismatch",
+        text2: "The passwords do not match.",
+      });
+      return;
+    }
 
-      setLoading(true);
+    setLoading(true);
 
-      try {
-        // Step 1: Create user in Supabase Auth
-        const { data: { user }, error } = await supabase.auth.signUp({
-          email,
-          password,
-          options: {
-            data: {
-              username,
-              full_name: fullName,
-              phone_number: phoneNumber,
-            },
+    try {
+      const { data: { user }, error } = await supabase.auth.signUp({
+        email,
+        password,
+        options: {
+          data: {
+            username,
+            full_name: fullName,
+            phone_number: phoneNumber,
           },
-        });
+        },
+      });
 
-        if (error) {
-          Toast.show({
-            type: "error",
-            text1: "Registration Failed",
-            text2: error.message,
-          });
-          setLoading(false);
-          return;
-        }
-
-        if (!user) {
-          Toast.show({
-            type: "error",
-            text1: "Unexpected Error",
-            text2: "User was not created.",
-          });
-          setLoading(false);
-          return;
-        }
-
-        // Step 2: Wait a moment and try to insert user profile
-        await new Promise(resolve => setTimeout(resolve, 1000));
-
-        // Try to insert with service role or retry logic
-        const { error: insertError } = await supabase
-          .from("users")
-          .insert([
-            {
-              user_id: user.id,
-              email,
-              username,
-              phone_number: phoneNumber,
-              full_name: fullName,
-            },
-          ]);
-
-        if (insertError) {
-          // If insert fails, try with a different approach
-          console.error("Insert error:", insertError);
-          
-          // Sign the user out and back in to ensure session is established
-          await supabase.auth.signOut();
-          const { error: signInError } = await supabase.auth.signInWithPassword({
-            email,
-            password,
-          });
-
-          if (!signInError) {
-            // Try insert again after sign in
-            const { error: retryInsertError } = await supabase
-              .from("users")
-              .insert([
-                {
-                  user_id: user.id,
-                  email,
-                  username,
-                  phone_number: phoneNumber,
-                  full_name: fullName,
-                },
-              ]);
-
-            if (retryInsertError) {
-              Toast.show({
-                type: "error",
-                text1: "Profile Creation Failed",
-                text2: "Please contact support.",
-              });
-              setLoading(false);
-              return;
-            }
-          }
-        }
-
-        Toast.show({
-          type: "success",
-          text1: "Registration Successful 🎉",
-          text2: "You can now use the app.",
-        });
-
-        router.replace("/baby");
-      } catch (error) {
-        console.error("Registration error:", error);
+      if (error) {
         Toast.show({
           type: "error",
-          text1: "Error",
-          text2: "Something went wrong. Please try again later.",
+          text1: "Registration Failed",
+          text2: error.message,
         });
-      } finally {
         setLoading(false);
+        return;
       }
-    };
+
+      if (!user) {
+        Toast.show({
+          type: "error",
+          text1: "Unexpected Error",
+          text2: "User was not created.",
+        });
+        setLoading(false);
+        return;
+      }
+
+      // ✅ No manual insert — rely on trigger to populate public.users
+
+      Toast.show({
+        type: "success",
+        text1: "Registration Successful 🎉",
+        text2: "You can now use the app.",
+      });
+
+      router.replace("/baby");
+    } catch (error) {
+      console.error("Registration error:", error);
+      Toast.show({
+        type: "error",
+        text1: "Error",
+        text2: "Something went wrong. Please try again later.",
+      });
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const keyboardOffset = Platform.select({ ios: 0, android: 0 });
 
   return (
@@ -278,13 +227,13 @@ const styles = StyleSheet.create({
     marginBottom: 16,
     width: 280,
     alignSelf: "center",
-    overflow: "hidden", // ensures radius is applied cleanly
+    overflow: "hidden",
   },
   button: {
     marginBottom: 10,
     width: 200,
     alignSelf: "center",
-    borderRadius: 30, // 👈 pill button
+    borderRadius: 30,
     paddingVertical: 6,
   },
   h1: {

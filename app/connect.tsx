@@ -1,87 +1,150 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { FlatList, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import {
+  Alert,
+  FlatList,
+  Platform,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { supabase } from "../utils/supabaseclient";
 
+let debounceTimer: NodeJS.Timeout | null = null;
+
 export default function PairDeviceScreen() {
   const router = useRouter();
-  const params = useLocalSearchParams(); // Use this instead of router.query
+  const params = useLocalSearchParams();
 
   const [devices, setDevices] = useState<any[]>([]);
-  const [connectedDeviceId, setConnectedDeviceId] = useState<string | null>(null); // Store only the device ID
+  const [connectedDeviceId, setConnectedDeviceId] = useState<string | null>(null);
   const [babyId, setBabyId] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<{ [key: string]: string }>({});
+  const [fallbackSelected, setFallbackSelected] = useState(false);
 
   useEffect(() => {
-    // Set babyId from params if it's not already set
     if (params.babyId && !babyId) {
-      setBabyId(params.babyId as string);  // Set babyId state
-      console.log("Baby ID from params:", params.babyId);
+      setBabyId(params.babyId as string);
     }
 
     const fetchDevices = async () => {
       const { data: { user }, error: userError } = await supabase.auth.getUser();
-      if (userError || !user) {
-        console.error("Error getting user:", userError);
-        return;
-      }
+      if (userError || !user) return;
 
-      setUserId(user.id);  // Store userId
+      setUserId(user.id);
 
-      // Fetch paired devices linked to the logged-in user
       const { data, error } = await supabase
         .from("device")
         .select("*")
         .eq("user_id", user.id)
-        .eq("paired", true);  // Ensure we only fetch paired devices
+        .eq("paired", true);
 
       if (!error && data) {
         setDevices(data);
-
-        // Check if the user has a connected device already
         const connectedDevice = data.find(device => device.paired === true);
         if (connectedDevice) {
-          setConnectedDeviceId(connectedDevice.device_id);  // Mark the first paired device as connected
+          setConnectedDeviceId(connectedDevice.device_id);
         }
-      } else {
-        console.error("Error fetching devices:", error);
       }
     };
 
     fetchDevices();
-  }, [params, babyId]);  // Only re-run when params or babyId change
+  }, [params, babyId]);
 
-   const connectToDevice = (device: any) => {
-    console.log("Connecting to device:", device.device_id); // Debug log
-    setConnectedDeviceId(device.device_id);  // Set only the device ID
+  const fetchTemperatureData = async (deviceId: string) => {
+    const { data, error } = await supabase
+      .from("sensor_data")
+      .select("value, timestamp")
+      .eq("sensor_type_id", 1)
+      .eq("device_id", deviceId)
+      .order("timestamp", { ascending: false })
+      .limit(1)
+      .single();
+
+    if (error || !data) return null;
+    return data.value;
   };
 
-  // Log when a device is connected
+  const evaluateDeviceStatus = async (deviceId: string): Promise<string> => {
+    const temperature = await fetchTemperatureData(deviceId);
+    return temperature === null ? "inactive" : "active";
+  };
+
+  const updateStatus = (deviceId: string) => {
+    if (debounceTimer) clearTimeout(debounceTimer);
+    debounceTimer = setTimeout(() => {
+      evaluateDeviceStatus(deviceId).then((status) => {
+        setDeviceStatus((prev) => ({
+          ...prev,
+          [deviceId]: status,
+        }));
+      });
+    }, 1000);
+  };
+
   useEffect(() => {
-    if (connectedDeviceId) {
-      console.log("Connected to device:", connectedDeviceId);
-    }
-  }, [connectedDeviceId]);
+    const subscription = supabase
+      .channel("device-status-channel")
+      .on(
+        "postgres_changes",
+        {
+          event: "UPDATE",
+          schema: "public",
+          table: "device",
+        },
+        (payload) => {
+          const deviceId = payload.new.device_id;
+          if (
+            payload.old.device_id === payload.new.device_id &&
+            payload.old.status === payload.new.status
+          ) {
+            return;
+          }
+          updateStatus(deviceId);
+        }
+      )
+      .subscribe();
+
+    return () => {
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const connectToDevice = (device: any) => {
+    setConnectedDeviceId(device.device_id);
+    setFallbackSelected(false);
+  };
+
+  const handleFallbackConfirm = async () => {
+    setFallbackSelected(true);
+    setConnectedDeviceId("fallback");
+
+    await supabase.from("fallback_logs").insert([
+      {
+        user_id: userId,
+        baby_id: babyId,
+        timestamp: new Date().toISOString(),
+        reason: "Manual fallback selected from PairDeviceScreen",
+      },
+    ]);
+  };
 
   const handleContinue = async () => {
-    console.log("Continue button clicked, connectedDeviceId:", connectedDeviceId); // Debug log
-    if (!connectedDeviceId) {
-      console.log("Please connect a device to proceed.");
-      return;
-    }
+    if (!connectedDeviceId) return;
 
-    console.log("Checking babyId:", babyId); // Log to verify babyId
-    console.log("Checking userId:", userId); // Log to verify userId
-
-    // If babyId or userId are missing, redirect to QR
     if (!babyId || !userId) {
-      console.log("Missing babyId or userId, redirecting to /qr.");
-      router.push("/qr");
+      router.push(`/babyinfo?babyId=${babyId || "default-baby-id"}&deviceId=${connectedDeviceId}`);
       return;
     }
 
-    // Check if the device is already paired to the user
+    if (connectedDeviceId === "fallback") {
+      router.push(`/babyinfo?babyId=${babyId}&deviceId=fallback`);
+      return;
+    }
+
     const { data, error } = await supabase
       .from("device")
       .select("*")
@@ -89,29 +152,19 @@ export default function PairDeviceScreen() {
       .eq("user_id", userId);
 
     if (error || !data.length) {
-      console.log("Error or No Matching Data:", error);
       router.push("/qr");
     } else {
-      // Log the device before updating
-      console.log("Device before update:", data[0]);
-
-      // Check if the device already has a baby_id (i.e., is already paired)
       if (data[0].baby_id) {
-        console.log("This device is already paired with a baby.");
         router.push(`/babyinfo?babyId=${data[0].baby_id}&deviceId=${connectedDeviceId}`);
       } else {
-        // Update the device to link it with the baby
         const { error: updateError } = await supabase
           .from("device")
           .update({ baby_id: babyId, paired: true })
           .eq("device_id", connectedDeviceId);
 
         if (updateError) {
-          console.error("Error updating device:", updateError);
           router.push("/qr");
         } else {
-          // Log the successful device update
-          console.log("Device successfully updated with baby info.");
           router.push(`/babyinfo?babyId=${babyId}&deviceId=${connectedDeviceId}`);
         }
       }
@@ -132,7 +185,24 @@ export default function PairDeviceScreen() {
 
         <View style={styles.foundBox}>
           {devices.length === 0 ? (
-            <Text style={styles.foundLabel}>No devices paired yet.</Text>
+            <TouchableOpacity
+              style={[
+                styles.foundLabel,
+                fallbackSelected && { backgroundColor: "#b2ebf2", borderRadius: 6, padding: 6 },
+              ]}
+              onPress={() =>
+                Alert.alert(
+                  "Proceed Without Device?",
+                  "No device is paired. Monitoring may be limited. Do you want to continue?",
+                  [
+                    { text: "Cancel", style: "cancel" },
+                    { text: "Continue", onPress: handleFallbackConfirm },
+                  ]
+                )
+              }
+            >
+              <Text>No devices paired yet. Tap to continue anyway.</Text>
+            </TouchableOpacity>
           ) : (
             <FlatList
               data={devices}
@@ -143,6 +213,9 @@ export default function PairDeviceScreen() {
                   {connectedDeviceId === item.device_id && (
                     <Text style={styles.connectStatus}>✅ Connected</Text>
                   )}
+                  <Text style={styles.deviceStatus}>
+                    {deviceStatus[item.device_id] || "Offline"}
+                  </Text>
                 </TouchableOpacity>
               )}
             />
@@ -152,7 +225,7 @@ export default function PairDeviceScreen() {
         <View style={{ flex: 1 }} />
 
         <TouchableOpacity
-          style={[styles.continueButton, { opacity: connectedDeviceId ? 2 : 0 }]}
+          style={[styles.continueButton, { opacity: connectedDeviceId ? 1 : 0.4 }]}
           disabled={!connectedDeviceId}
           onPress={handleContinue}
         >
@@ -166,16 +239,79 @@ export default function PairDeviceScreen() {
 const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: "#0E5A6F" },
   inner: { paddingHorizontal: 24, paddingTop: 30, flex: 1, alignItems: "center" },
-  logo: { fontSize: 64, fontWeight: 'bold', color: '#fff', textShadowColor: 'rgba(0, 0, 0, 0.25)', textShadowOffset: { width: 2, height: 2 }, textShadowRadius: 4, fontFamily: 'SpicyRice' },
-  subtitle: { fontSize: 18, color: '#fff', marginTop: -10, fontStyle: 'italic' },
+  logo: {
+    fontSize: 64,
+    fontWeight: "bold",
+    color: "#fff",
+    textShadowColor: "rgba(0, 0, 0, 0.25)",
+    textShadowOffset: { width: 2, height: 2 },
+    textShadowRadius: 4,
+    fontFamily: "SpicyRice",
+  },
+  subtitle: { fontSize: 18, color: "#fff", marginTop: -10, fontStyle: "italic" },
   sectionTitle: { color: "white", fontSize: 20, marginBottom: 16, marginTop: 10 },
-  scanButton: { backgroundColor: "white", paddingVertical: 12, paddingHorizontal: 28, borderRadius: 28, marginBottom: 16 },
-  scanButtonText: { color: "#0E5A6F", fontWeight: "700", fontSize: 16 },
-  foundBox: { marginTop: 8, backgroundColor: "#dff3f5", padding: 16, borderRadius: 8, marginBottom: 18, width: "100%" },
-  foundLabel: { color: "#083f45", fontWeight: "600" },
-  deviceRow: { paddingVertical: 12, paddingHorizontal: 10, backgroundColor: "white", borderRadius: 8, marginVertical: 4, flexDirection: "row", justifyContent: "space-between" },
-  deviceText: { color: "#0E5A6F", fontWeight: "600" },
-  connectStatus: { color: "green", marginLeft: 10 },
-  continueButton: { backgroundColor: "white", paddingVertical: 12, paddingHorizontal: 26, borderRadius: 28, minWidth: 180, alignItems: "center", marginBottom: Platform.OS === "ios" ? 30 : 16 },
-  continueText: { color: "#0E5A6F", fontWeight: "700" },
+  scanButton: {
+    backgroundColor: "white",
+    paddingVertical: 12,
+    paddingHorizontal: 28,
+    borderRadius: 28,
+    marginBottom: 16,
+  },
+  scanButtonText: {
+    color: "#0E5A6F",
+    fontWeight: "700",
+    fontSize: 16,
+  },
+  foundBox: {
+    marginTop: 8,
+    backgroundColor: "#dff3f5",
+    padding: 16,
+    borderRadius: 8,
+    marginBottom: 18,
+    width: "100%",
+  },
+  foundLabel: {
+    color: "#083f45",
+    fontWeight: "600",
+    textAlign: "center",
+  },
+  deviceRow: {
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    backgroundColor: "white",
+    borderRadius: 8,
+    marginVertical: 4,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  deviceText: {
+    color: "#0E5A6F",
+    fontWeight: "600",
+    flex: 1,
+  },
+  connectStatus: {
+    color: "green",
+    marginLeft: 10,
+    fontWeight: "600",
+  },
+  deviceStatus: {
+    color: "gray",
+    marginLeft: 10,
+    fontStyle: "italic",
+  },
+  continueButton: {
+    backgroundColor: "white",
+    paddingVertical: 12,
+    paddingHorizontal: 26,
+    borderRadius: 28,
+    minWidth: 180,
+    alignItems: "center",
+    marginBottom: Platform.OS === "ios" ? 30 : 16,
+  },
+  continueText: {
+    color: "#0E5A6F",
+    fontWeight: "700",
+    fontSize: 16,
+  },
 });

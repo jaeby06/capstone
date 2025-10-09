@@ -15,17 +15,14 @@ import { supabase } from '../../utils/supabaseclient';
 export default function ProfileScreen() {
   const router = useRouter();
   const [modalVisible, setModalVisible] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [phone, setPhone] = useState('');
-  const [babyName, setBabyName] = useState('');
-  const [babyGender, setBabyGender] = useState('');
-  const [babyBirthday, setBabyBirthday] = useState('');
+  const [fullName, setFullName] = useState(null);
+  const [email, setEmail] = useState(null);
+  const [phone, setPhone] = useState(null);
   const [user, setUser] = useState(null);
 
-  // Fetch current user info and baby data on mount
+  // Fetch current user info from users table only
   useEffect(() => {
-    const fetchUserAndBaby = async () => {
+    const fetchUserInfo = async () => {
       // Fetch the current logged-in user
       const { data: userData, error: userError } = await supabase.auth.getUser();
       if (userError || !userData || !userData.user) {
@@ -44,32 +41,15 @@ export default function ProfileScreen() {
 
       if (userInfoError || !userInfo) {
         console.error("Error fetching user details:", userInfoError);
-      } else {
-        setFullName(userInfo.full_name || "");
-        setEmail(userInfo.email || userData.user.email || "");
-        setPhone(userInfo.phone_number || "");
+        return;
       }
 
-      // Fetch the baby's data using user_id
-      const { data: babyData, error: babyError } = await supabase
-        .from("baby")
-        .select("name, gender, birth_date")
-        .eq("user_id", userData.user.id)
-        .single();
-
-      if (babyError || !babyData) {
-        console.error("Error fetching baby:", babyError);
-        setBabyName("");
-        setBabyGender("");
-        setBabyBirthday("");
-      } else {
-        setBabyName(babyData.name || "");
-        setBabyGender(babyData.gender || "");
-        setBabyBirthday(babyData.birth_date || "");
-      }
+      setFullName(userInfo.full_name || "User’s Full Name");
+      setEmail(userInfo.email || userData.user.email || "User’s Email");
+      setPhone(userInfo.phone_number || "User’s Phone Number");
     };
 
-    fetchUserAndBaby();
+    fetchUserInfo();
   }, []);
 
   const handleUpdate = () => {
@@ -107,27 +87,15 @@ export default function ProfileScreen() {
       <View style={styles.card}>
         <View style={styles.row}>
           <Text style={styles.label}>Full Name:</Text>
-          <Text style={styles.value}>{fullName || "—"}</Text>
+          <Text style={styles.value}>{fullName}</Text>
         </View>
         <View style={styles.row}>
           <Text style={styles.label}>Email:</Text>
-          <Text style={styles.value}>{email || "—"}</Text>
+          <Text style={styles.value}>{email}</Text>
         </View>
         <View style={styles.row}>
           <Text style={styles.label}>Phone Number:</Text>
-          <Text style={styles.value}>{phone || "—"}</Text>
-        </View>
-        <View style={styles.row}>
-          <Text style={styles.label}>Baby Name:</Text>
-          <Text style={styles.value}>{babyName || "—"}</Text>
-        </View>
-        <View style={styles.row}>
-          <Text style={styles.label}>Baby Gender:</Text>
-          <Text style={styles.value}>{babyGender || "—"}</Text>
-        </View>
-        <View style={styles.row}>
-          <Text style={styles.label}>Baby Birthday:</Text>
-          <Text style={styles.value}>{babyBirthday || "—"}</Text>
+          <Text style={styles.value}>{phone}</Text>
         </View>
       </View>
 
@@ -170,24 +138,6 @@ export default function ProfileScreen() {
               value={phone}
               onChangeText={setPhone}
               placeholder="Phone Number"
-            />
-            <TextInput
-              style={styles.input}
-              value={babyName}
-              onChangeText={setBabyName}
-              placeholder="Baby Name"
-            />
-            <TextInput
-              style={styles.input}
-              value={babyGender}
-              onChangeText={setBabyGender}
-              placeholder="Baby Gender"
-            />
-            <TextInput
-              style={styles.input}
-              value={babyBirthday}
-              onChangeText={setBabyBirthday}
-              placeholder="Baby Birthday"
             />
 
             <TouchableOpacity style={styles.doneButton} onPress={handleUpdate}>

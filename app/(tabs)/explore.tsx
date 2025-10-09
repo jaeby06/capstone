@@ -1,21 +1,135 @@
 import Slider from '@react-native-community/slider';
-import { useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { Alert, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { ProgressBar } from 'react-native-paper';
+import { supabase } from '../../utils/supabaseclient';
 
 export default function ThresholdScreen() {
   const [maxTemp, setMaxTemp] = useState(28.0);
   const [minTemp, setMinTemp] = useState(26.0);
   const [soundSensitivity, setSoundSensitivity] = useState(74);
   const [weightRange, setWeightRange] = useState(5.2);
+  const [babyId, setBabyId] = useState(null);
 
-  const handleSave = () => {
-    alert(
-      `Saved Settings:\n\nMax Temp: ${maxTemp}°C\nMin Temp: ${minTemp}°C\nSound Sensitivity: ${soundSensitivity} dB\nWeight Range: ${weightRange} kg`
-    );
+  useEffect(() => {
+    const fetchThresholds = async () => {
+      try {
+        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError || !session) throw new Error("User not authenticated");
+
+        const userId = session.user.id;
+
+        const { data: babyData, error: babyError } = await supabase
+          .from('baby')
+          .select('baby_id')
+          .eq('user_id', userId)
+          .single();
+
+        if (babyError || !babyData) throw new Error("Baby not found");
+
+        const babyId = babyData.baby_id;
+        setBabyId(babyId);
+
+        const { data: thresholds, error: thresholdError } = await supabase
+          .from('thresholds')
+          .select('sensor_type_id, min_value, max_value')
+          .eq('baby_id', babyId);
+
+        if (thresholdError) throw new Error(thresholdError.message);
+
+        thresholds.forEach((t) => {
+          switch (t.sensor_type_id) {
+            case 1:
+              setMinTemp(t.min_value);
+              setMaxTemp(t.max_value);
+              break;
+            case 3:
+              setSoundSensitivity(t.max_value);
+              break;
+            case 5:
+              setWeightRange(t.max_value);
+              break;
+          }
+        });
+      } catch (error) {
+        console.error("Error loading thresholds:", error);
+        Alert.alert("Error", "Failed to load thresholds.");
+      }
+    };
+
+    fetchThresholds();
+  }, []);
+
+  useEffect(() => {
+    if (!babyId) return;
+
+    const channel = supabase
+      .channel('thresholds-realtime')
+      .on(
+        'postgres_changes',
+        {
+          event: 'UPDATE',
+          schema: 'public',
+          table: 'thresholds',
+          filter: `baby_id=eq.${babyId}`,
+        },
+        (payload) => {
+          const t = payload.new;
+          switch (t.sensor_type_id) {
+            case 1:
+              setMinTemp(t.min_value);
+              setMaxTemp(t.max_value);
+              break;
+            case 3:
+              setSoundSensitivity(t.max_value);
+              break;
+            case 5:
+              setWeightRange(t.max_value);
+              break;
+          }
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [babyId]);
+
+  const handleSave = async () => {
+    try {
+      if (!babyId) throw new Error("Baby ID not loaded");
+
+      const thresholds = [
+        { sensor_type_id: 1, min_value: minTemp, max_value: maxTemp },
+        { sensor_type_id: 3, min_value: 0, max_value: soundSensitivity },
+        { sensor_type_id: 5, min_value: 0, max_value: weightRange },
+      ];
+
+      const { error: insertError } = await supabase
+        .from('thresholds')
+        .upsert(
+          thresholds.map(t => ({
+            baby_id: babyId,
+            sensor_type_id: t.sensor_type_id,
+            min_value: t.min_value,
+            max_value: t.max_value,
+          })),
+          { onConflict: ['baby_id', 'sensor_type_id'] }
+        );
+
+      if (insertError) throw new Error(insertError.message);
+
+      Alert.alert(
+        "✅ Thresholds Saved",
+        `Max Temp: ${maxTemp}°C\nMin Temp: ${minTemp}°C\nSound Sensitivity: ${soundSensitivity} dB\nWeight Range: ${weightRange} kg`
+      );
+    } catch (error) {
+      console.error("Error saving thresholds:", error);
+      Alert.alert("❌ Save Failed", "Could not save thresholds. Please try again.");
+    }
   };
 
-  // helper to decide color (green if below mid, red if above mid)
   const getColor = (value: number, min: number, max: number) => {
     const mid = (min + max) / 2;
     return value >= mid ? 'red' : 'green';
@@ -23,12 +137,10 @@ export default function ThresholdScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Adjust Sensor Button */}
       <TouchableOpacity style={styles.adjustButton}>
         <Text style={styles.adjustButtonText}>Adjust Sensor Threshold</Text>
       </TouchableOpacity>
 
-      {/* Card */}
       <View style={styles.card}>
         {/* Max Temperature */}
         <View style={styles.row}>
@@ -115,7 +227,6 @@ export default function ThresholdScreen() {
         />
       </View>
 
-      {/* Save Button */}
       <TouchableOpacity style={styles.saveButton} onPress={handleSave}>
         <Text style={styles.saveButtonText}>Save</Text>
       </TouchableOpacity>
