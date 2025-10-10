@@ -15,24 +15,22 @@ import { supabase } from '../../utils/supabaseclient';
 export default function ProfileScreen() {
   const router = useRouter();
   const [modalVisible, setModalVisible] = useState(false);
+  const [historyVisible, setHistoryVisible] = useState(false);
   const [fullName, setFullName] = useState(null);
   const [email, setEmail] = useState(null);
   const [phone, setPhone] = useState(null);
   const [user, setUser] = useState(null);
 
-  // Fetch current user info from users table only
   useEffect(() => {
     const fetchUserInfo = async () => {
-      // Fetch the current logged-in user
       const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (userError || !userData || !userData.user) {
+      if (userError || !userData?.user) {
         console.error("Error fetching user:", userError);
         router.replace('/login');
         return;
       }
       setUser(userData.user);
 
-      // Fetch the full name, email, and phone number from the custom users table
       const { data: userInfo, error: userInfoError } = await supabase
         .from("users")
         .select("full_name, email, phone_number")
@@ -107,6 +105,14 @@ export default function ProfileScreen() {
         <Text style={styles.updateButtonText}>Update</Text>
       </TouchableOpacity>
 
+      {/* View History Button */}
+      <TouchableOpacity
+        style={styles.historyButton}
+        onPress={() => setHistoryVisible(true)}
+      >
+        <Text style={styles.historyButtonText}>View Baby History</Text>
+      </TouchableOpacity>
+
       {/* Logout Button */}
       <TouchableOpacity
         style={styles.logoutButton}
@@ -142,6 +148,20 @@ export default function ProfileScreen() {
 
             <TouchableOpacity style={styles.doneButton} onPress={handleUpdate}>
               <Text style={styles.doneButtonText}>Done</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Modal for Baby History */}
+      <Modal animationType="slide" transparent={true} visible={historyVisible}>
+        <View style={styles.modalContainer}>
+          <View style={styles.modalContent}>
+            <Text style={styles.modalTitle}>🗓️ Baby’s Safety Summary</Text>
+            {/* TODO: Render historical_data here */}
+            <Text style={{ marginBottom: 20 }}>Coming soon: temperature, movement, sound, and weight summaries.</Text>
+            <TouchableOpacity style={styles.doneButton} onPress={() => setHistoryVisible(false)}>
+              <Text style={styles.doneButtonText}>Close</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -208,6 +228,21 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontSize: 16,
   },
+  historyButton: {
+    position: 'absolute',
+    bottom: 40,
+    left: 20,
+    backgroundColor: '#0B3C5D',
+    paddingVertical: 14,
+    paddingHorizontal: 20,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  historyButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 16,
+  },
   logoutButton: {
     backgroundColor: 'red',
     paddingVertical: 14,
@@ -216,6 +251,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     position: 'absolute',
     bottom: 40,
+    right: 20,
   },
   logoutButtonText: {
     color: '#fff',
