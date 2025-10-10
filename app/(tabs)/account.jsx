@@ -16,6 +16,8 @@ export default function ProfileScreen() {
   const router = useRouter();
   const [modalVisible, setModalVisible] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
+  const [babyHistory, setBabyHistory] = useState([]);
+  const [currentDayIndex, setCurrentDayIndex] = useState(0);
   const [fullName, setFullName] = useState(null);
   const [email, setEmail] = useState(null);
   const [phone, setPhone] = useState(null);
@@ -50,10 +52,69 @@ export default function ProfileScreen() {
     fetchUserInfo();
   }, []);
 
-  const handleUpdate = () => {
-    setModalVisible(false);
-    Alert.alert("Success", "Profile Updated!");
+  const openHistoryModal = async () => {
+    setHistoryVisible(true);
+
+    const { data: babyData, error } = await supabase
+      .from('baby')
+      .select('baby_id')
+      .eq('user_id', user?.id)
+      .single();
+
+    if (error || !babyData) {
+      console.error('Error fetching baby ID:', error);
+      return;
+    }
+
+    const { data: historyData, error: historyError } = await supabase
+      .from('historical_data')
+      .select('sensor_type_id, avg_value, min_value, max_value, created_at')
+      .eq('baby_id', babyData.baby_id)
+      .order('created_at', { ascending: false })
+      .limit(50);
+
+    if (historyError) {
+      console.error('Error fetching history:', historyError);
+      return;
+    }
+
+    const grouped = {};
+    historyData.forEach((entry) => {
+      const day = new Date(entry.created_at).toDateString();
+      if (!grouped[day]) grouped[day] = [];
+      grouped[day].push(entry);
+    });
+
+    const groupedArray = Object.entries(grouped).map(([day, entries]) => ({
+      day,
+      entries,
+    }));
+
+    setBabyHistory(groupedArray);
+    setCurrentDayIndex(0);
   };
+
+  const handleUpdate = async () => {
+  if (!user) return;
+
+  const { error } = await supabase
+    .from('users')
+    .update({
+      full_name: fullName,
+      email: email,
+      phone_number: phone,
+    })
+    .eq('user_id', user.id);
+
+  if (error) {
+    console.error("Error updating profile:", error);
+    Alert.alert("Error", "Could not update profile.");
+    return;
+  }
+
+  setModalVisible(false);
+  Alert.alert("Success", "Profile Updated!");
+};
 
   const handleLogout = async () => {
     if (!user) {
@@ -73,7 +134,6 @@ export default function ProfileScreen() {
 
   return (
     <View style={styles.container}>
-      {/* Avatar */}
       <View style={styles.header}>
         <Image
           source={{ uri: 'https://i.imgur.com/5ZQ0q3h.png' }}
@@ -81,7 +141,6 @@ export default function ProfileScreen() {
         />
       </View>
 
-      {/* Info Card */}
       <View style={styles.card}>
         <View style={styles.row}>
           <Text style={styles.label}>Full Name:</Text>
@@ -97,7 +156,6 @@ export default function ProfileScreen() {
         </View>
       </View>
 
-      {/* Update Button */}
       <TouchableOpacity
         style={styles.updateButton}
         onPress={() => setModalVisible(true)}
@@ -105,15 +163,13 @@ export default function ProfileScreen() {
         <Text style={styles.updateButtonText}>Update</Text>
       </TouchableOpacity>
 
-      {/* View History Button */}
       <TouchableOpacity
         style={styles.historyButton}
-        onPress={() => setHistoryVisible(true)}
+        onPress={openHistoryModal}
       >
         <Text style={styles.historyButtonText}>View Baby History</Text>
       </TouchableOpacity>
 
-      {/* Logout Button */}
       <TouchableOpacity
         style={styles.logoutButton}
         onPress={handleLogout}
@@ -121,7 +177,6 @@ export default function ProfileScreen() {
         <Text style={styles.logoutButtonText}>Logout</Text>
       </TouchableOpacity>
 
-      {/* Modal for Editing */}
       <Modal animationType="slide" transparent={true} visible={modalVisible}>
         <View style={styles.modalContainer}>
           <View style={styles.modalContent}>
@@ -153,13 +208,57 @@ export default function ProfileScreen() {
         </View>
       </Modal>
 
-      {/* Modal for Baby History */}
       <Modal animationType="slide" transparent={true} visible={historyVisible}>
         <View style={styles.modalContainer}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>🗓️ Baby’s Safety Summary</Text>
-            {/* TODO: Render historical_data here */}
-            <Text style={{ marginBottom: 20 }}>Coming soon: temperature, movement, sound, and weight summaries.</Text>
+
+            {babyHistory.length === 0 ? (
+              <Text>No history available.</Text>
+            ) : (
+              <>
+                <Text style={{ fontWeight: '700', fontSize: 16, marginBottom: 10 }}>
+                  {babyHistory[currentDayIndex].day}
+                </Text>
+                {babyHistory[currentDayIndex].entries.map((entry, index) => {
+                  const icons = {
+                    1: '🌡️ Temperature',
+                    2: '🏃 Movement',
+                    3: '⚖️ Weight',
+                    5: '🎵 Sound',
+                  };
+                  const label = icons[entry.sensor_type_id] || '🧠 Unknown';
+                  const status =
+                    entry.sensor_type_id === 1 && entry.max_value > 38
+                      ? '⚠️ High'
+                      : '✅ Normal';
+
+                  return (
+                    <View key={index} style={{ marginBottom: 10 }}>
+                      <Text>{label}</Text>
+                      <Text>
+                        Avg: {entry.avg_value}, Min: {entry.min_value}, Max: {entry.max_value} {status}
+                      </Text>
+                    </View>
+                  );
+                })}
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginTop: 20 }}>
+                  <TouchableOpacity
+                    disabled={currentDayIndex === 0}
+                    onPress={() => setCurrentDayIndex((i) => i - 1)}
+                  >
+                    <Text style={{ fontSize: 18 }}>⬅️</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    disabled={currentDayIndex === babyHistory.length - 1}
+                    onPress={() => setCurrentDayIndex((i) => i + 1)}
+                  >
+                    <Text style={{ fontSize: 18 }}>➡️</Text>
+                  </TouchableOpacity>
+                </View>
+              </>
+            )}
+
             <TouchableOpacity style={styles.doneButton} onPress={() => setHistoryVisible(false)}>
               <Text style={styles.doneButtonText}>Close</Text>
             </TouchableOpacity>
@@ -287,6 +386,7 @@ const styles = StyleSheet.create({
     paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',
+    marginTop: 20,
   },
   doneButtonText: {
     color: '#fff',
